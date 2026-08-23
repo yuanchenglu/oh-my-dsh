@@ -54,6 +54,7 @@ describe('scope-guard governance', () => {
 
     expect(result).toEqual(expect.objectContaining({ kind: 'ask' }))
     expect(result.reason).toContain('requires approval')
+    expect(readFacts(session as never, 'oh-my-dsh/verdict').at(-1)?.data).toMatchObject({ verdict: 'ask', selectedReviewMode: 'M4' })
   })
 
   it('requires confirmation before bumping contract revision', async () => {

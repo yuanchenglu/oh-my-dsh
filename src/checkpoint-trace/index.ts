@@ -115,7 +115,7 @@ export function apply(ctx: Context, config: Config) {
       recordCheckpoint(session, exec, 'error')
       throw error
     }
-  })
+  }, { global: true, prepend: true })
 
   ctx.on('tools/post-execute', (
     payload: { name: string; arguments: unknown; agent?: { session?: Session } },

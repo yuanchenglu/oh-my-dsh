@@ -72,7 +72,7 @@ export function apply(ctx: Context, config: Config) {
     const verdict = verdictFor(result, riskRecord, checkpointRef, evidenceRefs, mode === 'M1' ? 'checkpoint test evidence satisfied' : 'low-risk operation', config.policyVersion)
     if (session?.header.cwd) appendFact(session, 'oh-my-dsh/verdict', verdict)
     return result
-  })
+  }, { global: true })
 
   ctx.on('tools/post-execute', (
     payload: { name: string; arguments: unknown; agent?: { session?: Session } },
@@ -94,7 +94,7 @@ export function apply(ctx: Context, config: Config) {
       })
     }
     return next()
-  })
+  }, { global: true })
 
   const failure = (payload: { agent?: { session?: Session } }) => {
     const session = sessionOf(payload.agent)

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { appendFact } from '../shared/facts.js'
 import { assessRisk } from '../shared/risk.js'
+import { createRiskRecord } from '../review-router/verdict.js'
 import {
   detectScopeChange,
   extractScopeContract,
@@ -196,6 +197,16 @@ export function apply(ctx: Context, config: Config) {
     const risk = assessRisk({ name: exec.name, arguments: exec.arguments, allowedPaths: contract.constraints.allowedPaths })
     if (risk.requiresApproval) {
       appendScopeFact(session, { proposalId: randomUUID(), status: 'pending', reason: 'requires approval', tool: exec.name, contractRevision: contract.contractRevision })
+      if (session?.header.cwd) {
+        appendFact(session, 'oh-my-dsh/verdict', {
+          verdict: 'ask',
+          selectedReviewMode: 'M4',
+          evidenceRefs: [],
+          reason: `[scope-guard] requires approval for ${exec.name}`,
+          policyVersion: 'oh-my-dsh-v0.3',
+          riskRecord: createRiskRecord(exec.name, risk, []),
+        })
+      }
       return Promise.resolve({ kind: 'ask' as const, reason: `[scope-guard] requires approval for ${exec.name}` })
     }
     if (contract.constraints.allowedTools.length > 0 && !contract.constraints.allowedTools.includes(exec.name)) {

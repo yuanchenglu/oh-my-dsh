@@ -4,7 +4,7 @@
 
 declare module '@deepseek-ai/cordis' {
   export interface Context {
-    on(event: string, listener: (...args: never[]) => unknown): void
+    on(event: string, listener: (...args: never[]) => unknown, options?: { global?: boolean; prepend?: boolean }): void
     effect(fn: () => (() => void) | void): void
     get(name: string, strict?: boolean): unknown
     logger: {

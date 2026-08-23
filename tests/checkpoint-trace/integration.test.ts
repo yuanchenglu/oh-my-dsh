@@ -9,8 +9,9 @@ import { join } from 'node:path'
 function createContext() {
   const listeners: Record<string, Function[]> = {}
   return {
-    on: vi.fn((event: string, listener: Function) => {
+    on: vi.fn((event: string, listener: Function, options?: unknown) => {
       listeners[event] = [...(listeners[event] ?? []), listener]
+      return options
     }),
     effect: vi.fn(),
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -19,6 +20,12 @@ function createContext() {
 }
 
 describe('checkpoint-trace integration', () => {
+  it('registers the pre-execute audit as a global outer wrapper', () => {
+    const ctx = createContext()
+    apply(ctx as never, { enabled: true, allowedPaths: [] })
+    expect(ctx.on).toHaveBeenCalledWith('tools/pre-execute', expect.any(Function), { global: true, prepend: true })
+  })
+
   it('records paired checkpoints even when a downstream tool decision is deny', async () => {
     const session = { header: { id: 'trace-1', cwd: mkdtempSync(join(tmpdir(), 'oh-my-dsh-trace-')) } }
     const ctx = createContext()
