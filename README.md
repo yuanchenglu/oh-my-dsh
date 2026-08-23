@@ -150,6 +150,7 @@ oh-my-dsh 是**插件合集**，不是闭死的一整盒。每个插件都是独
 
 ## v0.3 Release Notes
 
+- 版本修复到 0.3.1：checkpoint 审计改为全局前置包装器，scope-guard 的高风险 ask 统一记录 M4 事实；VM A0 门禁改为确定性 dsh ToolRuntime 验收。
 - 版本升级到 0.3.0，兼容声明收窄到 dsh 0.1.0-rc.*；已按 dsh 源码基线 47f943859 做真实 A0 与 A1 验证。
 - 新增 scope-guard、checkpoint-trace、review-router 三个插件；checkpoint 事实只写 sidecar，不写 session.append。
 - intent-router 增加 capability 对账；model-router 按 message.id 去重并记录 strategy 事实。
