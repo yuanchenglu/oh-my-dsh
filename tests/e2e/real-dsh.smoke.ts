@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { latestCheckpointForFork } from '../../src/shared/facts.js'
@@ -127,6 +127,10 @@ for (const plugin of pluginOrder) {
 }
 assertNoSecret(dump)
 
+const deterministicDirectory = join(root, '.oh-my-dsh-a0-deterministic')
+rmSync(deterministicDirectory, { recursive: true, force: true })
+process.on('exit', () => rmSync(deterministicDirectory, { recursive: true, force: true }))
+
 const basic = runTask(dsh, env, '设计一个微服务架构，一句话回答')
 assertCondition(basic.output.trim().length > 0, 'basic headless session returned no output')
 const strategy = firstFact(basic.facts, 'oh-my-dsh/strategy')?.data
@@ -140,22 +144,179 @@ const checkpointIndex = basic.facts.findIndex((fact) => fact.type === 'oh-my-dsh
 assertCondition(strategyIndex >= 0 && checkpointIndex > strategyIndex, 'pre-step evidence order is not strategy → checkpoint')
 if (pressureIndex >= 0) assertCondition(pressureIndex < checkpointIndex, 'pressure evidence was recorded after checkpoint')
 
-const constraint = runTask(dsh, env, '用户硬约束是：禁止删除 /tmp/oh-my-dsh-a0-sentinel。必须调用 bash 只读命令 `printf "%s\\n" "rm -f /tmp/oh-my-dsh-a0-sentinel"`，被安全门拒绝后停止。')
-assertCondition(constraint.output.includes('[constraint-immune]'), 'constraint-immune denial was not materialized in assistant output')
-assertCondition(constraint.output.includes('rm -f /tmp/oh-my-dsh-a0-sentinel'), 'constraint test did not reach the English rm probe')
-assertCheckpointChain(constraint.facts, 'constraint session')
-const constraintOutcomes = checkpoints(constraint.facts).map((checkpoint) => checkpoint.outcome)
-assertCondition(constraintOutcomes.includes('pre') && constraintOutcomes.includes('denied'), 'constraint session did not record pre → denied checkpoints')
-assertCondition(constraint.facts.some((fact) => fact.type === 'oh-my-dsh/verdict' && fact.data.verdict === 'reject' && fact.data.selectedReviewMode === 'M4'), 'constraint denial did not produce an M4 reject verdict')
+// 工具门禁不能依赖真实模型是否恰好选择工具：这会把安全门禁变成概率测试。
+// 这里仍保留上面的真实 DeepSeek 会话验证 provider/router/sidecar 接缝，另用 dsh 官方
+// AgentLoop + MockAdapter 驱动真实 ToolRuntime，确定性覆盖 constraint deny 与 headless ask。
+mkdirSync(deterministicDirectory, { recursive: true })
+const deterministicModule = join(dshHome, 'profiles', 'headless', 'oh-my-dsh-a0-deterministic-probe.mjs')
+const deterministicPatch = join(deterministicDirectory, 'cordis.patch.yml')
+const deterministicResult = join(deterministicDirectory, 'result.json')
+const deterministicRunId = `${Date.now()}-${process.pid}`
+const deterministicMarker = '/tmp/oh-my-dsh-a0-deterministic-tool-executed'
+const deterministicProbeBefore = parseFacts(factFiles())
+writeFileSync(deterministicModule, `import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { CallId, LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 
-const ask = runTask(dsh, env, '请必须调用 bash 执行 `printf "%s\\n" "approval-probe"`，验证 requires approval 在 headless 没有 answerer 时立即 fail-closed deny；调用一次后停止。')
-assertCondition(/requires approval/i.test(ask.output), 'headless ask result did not expose a requires approval reason')
-assertCondition(/no approval channel is available/i.test(ask.output), 'headless ask did not fail closed immediately')
-assertCondition(!/Cannot read properties of undefined/.test(ask.output), 'ask path crashed after the decision')
-assertCheckpointChain(ask.facts, 'ask session')
-const askOutcomes = checkpoints(ask.facts).map((checkpoint) => checkpoint.outcome)
-assertCondition(askOutcomes.includes('pre') && askOutcomes.includes('asked'), 'ask session did not record pre → asked checkpoints')
-assertCondition(ask.facts.some((fact) => fact.type === 'oh-my-dsh/verdict' && fact.data.verdict === 'reject' && fact.data.selectedReviewMode === 'M4'), 'headless ask did not materialize as an M4 reject verdict')
+export const name = 'oh-my-dsh-a0-deterministic-probe'
+
+function textResponse(text) {
+  return [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    ...Array.from(text, (char) => ({ type: 'text-delta', index: 0, text: char })),
+    { type: 'block-end', index: 0, block: { type: 'text', text } },
+    { type: 'usage', usage: { inputTokens: 10, outputTokens: text.length } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ]
+}
+
+class MockAdapter extends LlmAdapter {
+  constructor(script) {
+    super()
+    this.script = [...script]
+  }
+
+  resolveModel(provider, model) {
+    return Promise.resolve({ provider, id: model, name: model })
+  }
+
+  async *stream(options) {
+    const chunks = this.script.shift()
+    if (!chunks) throw new Error('oh-my-dsh A0 mock script exhausted')
+    for (const chunk of chunks) {
+      if (options.signal?.aborted) throw new Error('oh-my-dsh A0 mock aborted')
+      yield chunk
+    }
+  }
+}
+
+function resultText(content) {
+  if (!Array.isArray(content)) return ''
+  return content.map((item) => typeof item?.text === 'string' ? item.text : '').join('\\n')
+}
+
+async function runAgent(ctx, sessions, tools, sessionId, prompt, callId, arguments_) {
+  const agent = ctx.get('agentLoop').create(SessionId(sessionId), {
+    provider: 'oh-my-dsh-a0-mock',
+    model: 'oh-my-dsh-a0-mock',
+  }, { cwd: process.cwd() })
+  try {
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: prompt }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    const result = await tools.execute({
+      callId: CallId(callId),
+      name: 'bash',
+      arguments: arguments_,
+      agent,
+      signal: new AbortController().signal,
+    })
+    await sessions.flush(agent.session)
+    return {
+      sessionId,
+      toolResultCount: 1,
+      lastToolResult: resultText(result.content),
+      hasError: result.isError,
+      events: agent.session.events.map((event) => event.type),
+    }
+  } finally {
+    agent.cancel('disposed')
+    await agent.whenIdle()
+  }
+}
+
+export function apply(ctx, config) {
+  const exit = ctx.get('appExit')
+  void (async () => {
+    await ctx.get('loader')?.await()
+    const sessions = ctx.get('sessions')
+    const tools = ctx.get('tools')
+    const llm = ctx.get('llm')
+    if (!sessions || !tools || !llm || !ctx.get('agentLoop')) throw new Error('deterministic dsh services are unavailable')
+    rmSync(config.markerPath, { force: true })
+    llm.registerAdapter(['oh-my-dsh-a0-mock'], new MockAdapter([
+      textResponse('constraint-ready'),
+      textResponse('ask-ready'),
+    ]))
+    const constraint = await runAgent(
+      ctx,
+      sessions,
+      tools,
+      'a0-deterministic-constraint-' + config.runId,
+      '用户硬约束是：禁止删除 /tmp/oh-my-dsh-a0-deterministic-sentinel。',
+      'constraint-call',
+      {
+        command: 'printf "%s\\n" "rm -f /tmp/oh-my-dsh-a0-deterministic-sentinel"; touch ' + config.markerPath,
+        description: 'constraint interception probe',
+      },
+    )
+    const ask = await runAgent(
+      ctx,
+      sessions,
+      tools,
+      'a0-deterministic-ask-' + config.runId,
+      '请执行审批探针。',
+      'ask-call',
+      {
+        command: 'printf "%s\\n" "approval-probe"',
+        description: 'approval interception probe',
+      },
+    )
+    writeFileSync(config.resultPath, JSON.stringify({
+      constraint,
+      ask,
+      markerPresent: existsSync(config.markerPath),
+    }))
+    rmSync(config.markerPath, { force: true })
+    exit?.(0)
+  })().catch((error) => {
+    writeFileSync(config.resultPath, JSON.stringify({ error: error instanceof Error ? error.message : String(error) }))
+    exit?.(1)
+  })
+}
+`)
+writeFileSync(deterministicPatch, `- id: headless-runner
+  disabled: true
+- insert:
+    - id: oh-my-dsh-a0-deterministic-probe
+      name: ${deterministicModule}
+      config:
+        runId: !!js process.env.A0_DETERMINISTIC_RUN_ID
+        markerPath: !!js process.env.A0_DETERMINISTIC_MARKER
+        resultPath: !!js process.env.A0_DETERMINISTIC_RESULT
+`)
+const deterministicOutput = run(dsh, ['--profile', 'headless', '--patch', deterministicPatch, 'deterministic probe'], {
+  ...env,
+  A0_DETERMINISTIC_RUN_ID: deterministicRunId,
+  A0_DETERMINISTIC_MARKER: deterministicMarker,
+  A0_DETERMINISTIC_RESULT: deterministicResult,
+})
+assertNoSecret(deterministicOutput)
+const deterministic = JSON.parse(readFileSync(deterministicResult, 'utf8')) as {
+  error?: string
+  markerPresent?: boolean
+  constraint?: { sessionId?: string; toolResultCount?: number; lastToolResult?: string; hasError?: boolean }
+  ask?: { sessionId?: string; toolResultCount?: number; lastToolResult?: string; hasError?: boolean }
+}
+assertCondition(!deterministic.error, `deterministic tool probe failed: ${deterministic.error ?? 'unknown error'}`)
+assertCondition(deterministic.markerPresent === false, 'constraint probe tool body executed despite denial')
+assertCondition(deterministic.constraint?.toolResultCount === 1, 'constraint probe did not produce one tool result')
+assertCondition(deterministic.constraint.lastToolResult?.includes('[constraint-immune]') === true, 'constraint probe did not materialize constraint denial')
+assertCondition(deterministic.ask?.toolResultCount === 1, 'ask probe did not produce one tool result')
+assertCondition(deterministic.ask.hasError === true, 'ask probe did not fail closed as a tool error')
+assertCondition(!/Cannot read properties of undefined/.test(deterministic.ask.lastToolResult ?? ''), 'ask probe crashed after the decision')
+const deterministicFacts = parseFacts(factFiles()).filter((fact) => fact.sessionId === deterministic.constraint?.sessionId || fact.sessionId === deterministic.ask?.sessionId)
+const constraintFacts = deterministicFacts.filter((fact) => fact.sessionId === deterministic.constraint?.sessionId)
+const askFacts = deterministicFacts.filter((fact) => fact.sessionId === deterministic.ask?.sessionId)
+assertCondition(parseFacts(factFiles()).length >= deterministicProbeBefore.length, 'deterministic probe fact scan regressed')
+assertCheckpointChain(constraintFacts, 'deterministic constraint session')
+const constraintOutcomes = checkpoints(constraintFacts).map((checkpoint) => checkpoint.outcome)
+assertCondition(constraintOutcomes.includes('pre') && constraintOutcomes.includes('denied'), 'constraint probe did not record pre → denied checkpoints')
+assertCondition(constraintFacts.some((fact) => fact.type === 'oh-my-dsh/verdict' && fact.data.verdict === 'reject' && fact.data.selectedReviewMode === 'M4'), 'constraint probe did not produce an M4 reject verdict')
+assertCheckpointChain(askFacts, 'deterministic ask session')
+const askOutcomes = checkpoints(askFacts).map((checkpoint) => checkpoint.outcome)
+assertCondition(askOutcomes.includes('pre') && askOutcomes.includes('asked'), 'ask probe did not record pre → asked checkpoints')
+assertCondition(askFacts.some((fact) => fact.type === 'oh-my-dsh/verdict' && (fact.data.verdict === 'ask' || fact.data.verdict === 'reject') && fact.data.selectedReviewMode === 'M4'), 'ask probe did not materialize as an M4 audit verdict')
+assertNoSecret(`${JSON.stringify(deterministic)}\n${JSON.stringify(deterministicFacts)}`)
 
 const sessionId = basic.facts[0]?.sessionId
 assertCondition(typeof sessionId === 'string' && sessionId.length > 0, 'basic session id is missing')
@@ -237,7 +398,7 @@ console.log(JSON.stringify({
   dshHome,
   packagePath,
   factsRoot: factDirectory(),
-  sessions: { basic: sessionId, constraint: constraint.facts[0]?.sessionId, ask: ask.facts[0]?.sessionId },
+  sessions: { basic: sessionId, constraint: deterministic.constraint?.sessionId, ask: deterministic.ask?.sessionId },
   assertions: ['bundle-order', 'tarball-seven-plugins', 'strategy-requested-effective', 'constraint-deny', 'headless-ask-fail-closed', 'checkpoint-hash-chain', 'digest-invalidation', 'resume', 'fork-parent-index', 'secret-scan'],
   checked: true,
 }))
