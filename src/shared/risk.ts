@@ -83,5 +83,8 @@ export function assessRisk(input: RiskInput): RiskAssessment {
     return assessment('R3')
   }
 
+  // 修复：普通 shell 命令（无删除/外发语义）按工作区内低风险处理，不再一律 ask
+  if (/bash|shell|exec|command/i.test(tool) && !DELETE_RE.test(command) && !EXTERNAL_RE.test(command))
+    return assessment('R1')
   return assessment('R3')
 }
