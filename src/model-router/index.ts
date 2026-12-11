@@ -34,25 +34,26 @@ export const Config: Schema<Config> = Schema.object({
 const BUILTIN_DISSATISFACTION_RE =
   /(?:不对|错了|重新|重来|不行|不符合|不是这样|再试|wrong|try again|not right)/i
 
-/** agent/request 调用配置的最小形状（与 dsh LlmCallConfig 对齐） */
-interface CallConfig {
-  provider: string
-  model: string
-  reasoningEffort?: string
-  [key: string]: unknown
-}
-
-interface RequestPayload {
+/**
+ * agent/inbox/inserted 载荷的最小形状。
+ *
+ * dsh ≥0.2 在 pre-step 开始时就把 modelSelection 定住（dsh-agent-loop/src/agent.ts:294），
+ * 之后再改 agent/request 的 config 会被拒：
+ * 「proposed X after step preparation fixed Y; use agent.model.select() before step preparation」。
+ * 因此路由必须挂在用户消息入队这一刻，用 agent.model.select() 落选。
+ */
+interface InboxPayload {
   agent: {
-    id?: unknown
     session: {
       deriveMessages(): Array<{ id?: string; role?: string; content?: unknown }>
       header?: { id: string; cwd?: string }
     }
+    model: {
+      current(): { provider: string; model: string; reasoningEffort?: string } | undefined
+      select(selection: { provider: string; model: string; reasoningEffort?: string }): void
+    }
   }
-  turn: number
-  step: number
-  signal: AbortSignal
+  message: { id?: string; role?: string; content?: unknown }
 }
 
 /** 升级评估结果（纯函数，便于单测） */
@@ -92,11 +93,11 @@ export function apply(ctx: Context, config: Config) {
     .filter((p) => p.length > 0)
     .map((p) => new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'))
 
-  ctx.on('agent/request', async (payload: RequestPayload, next: () => Promise<CallConfig>): Promise<CallConfig> => {
-    const callConfig = await next()
-    if (payload.signal.aborted) return callConfig
+  ctx.on('agent/inbox/inserted', async (payload: InboxPayload) => {
+    const current = payload.agent.model.current()
+    if (!current) return
 
-    const messages = payload.agent.session.deriveMessages()
+    const messages = [...payload.agent.session.deriveMessages(), payload.message]
     const lastUser = extractLastUserMessage(messages)
 
     const dissatisfied =
@@ -141,7 +142,7 @@ export function apply(ctx: Context, config: Config) {
 
     const model = decision.upgrade ? config.proModel : config.defaultModel
     if (decision.upgrade && payload.agent.session.header?.cwd) {
-      const lastUserMessageId = lastUserMessage?.id ?? `${payload.agent.session.header.id}:${payload.turn}:${payload.step}`
+      const lastUserMessageId = lastUserMessage?.id ?? payload.agent.session.header.id
       const defaults = DEFAULT_STRATEGIES[intent]
       const strategy: StrategyDecision = {
         source: 'model-router',
@@ -149,8 +150,8 @@ export function apply(ctx: Context, config: Config) {
         intent,
         confidence: lastUser ? classifyIntent(lastUser, strategies).confidence : 0,
         model,
-        requestedReasoningEffort: callConfig.reasoningEffort ?? '',
-        effectiveReasoningEffort: callConfig.reasoningEffort,
+        requestedReasoningEffort: current.reasoningEffort ?? '',
+        effectiveReasoningEffort: current.reasoningEffort,
         budgetClass: defaults.budgetClass,
         riskClass: defaults.riskClass,
         fallbackReason: `model-upgrade:${decision.reason}`,
@@ -159,7 +160,12 @@ export function apply(ctx: Context, config: Config) {
       appendFact(payload.agent.session as Session, 'oh-my-dsh/strategy', strategy)
     }
 
-    // 只改 model，provider 与其余字段原样保留（PRD AC-6）
-    return { ...callConfig, model }
+    // 只换 model，provider 与 reasoningEffort 原样保留（PRD AC-6）
+    if (model === current.model) return
+    payload.agent.model.select({
+      provider: current.provider,
+      model,
+      ...(current.reasoningEffort === undefined ? {} : { reasoningEffort: current.reasoningEffort }),
+    })
   })
 }
