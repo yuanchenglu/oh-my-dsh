@@ -1,12 +1,16 @@
 name: release
 
-# 推 tag 即发布：先门禁（typecheck + 单测），再 npm publish。
-# 需要的仓库 Secret：NPM_TOKEN（npmjs.com 的 Automation token，需有 oh-my-dsh 发布权限）
+# 推 tag 即发布到 GitHub Packages（@yuanchenglu/oh-my-dsh）。
+# 不需要任何 Secret：用仓库自带的 GITHUB_TOKEN（permissions: packages: write）。
 on:
   push:
     tags: ["v*"]
-  # 手动触发：加好 NPM_TOKEN 后无需新打 tag 也能重试发布
+  # 手动触发：发布失败时不用新打 tag 也能重试
   workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
 
 jobs:
   publish:
@@ -19,7 +23,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
+          registry-url: https://npm.pkg.github.com
+          scope: "@yuanchenglu"
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
@@ -32,6 +37,7 @@ jobs:
           if [ "$TAG" != "$PKG" ]; then
             echo "tag $TAG 与 package.json $PKG 不一致，拒绝发布"; exit 1
           fi
-      - run: npm publish --access public
+      - name: 发布到 GitHub Packages
+        run: npm publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

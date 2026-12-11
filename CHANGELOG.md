@@ -2,6 +2,22 @@
 
 本文件记录 oh-my-dsh 的版本变更。格式参考 Keep a Changelog，版本遵循 SemVer。
 
+## [0.3.5] - 2026-12-12
+
+### Fixed
+- `cordis.patch.yml` 中的插件路径加引号：以 `@` 开头的 YAML 标量未加引号会报
+  `bad indentation of a mapping entry`，导致整个 bundle 被 dsh 跳过（表现为「插件全没装」）。
+
+### Changed
+- 发布渠道改为 GitHub Packages：`npm i @yuanchenglu/oh-my-dsh`（npm 公网的 `oh-my-dsh`
+  名称不属于本仓库，无法发布）。
+
+## [0.3.4] - 2026-12-12
+
+### Fixed
+- `peerDependencies` 范围放宽为 `>=0.1.0-rc.0 <0.3.0`：原来写死 `0.1.0-rc.*`，在 dsh
+  0.2.2-rc.5 上被版本闸门整包跳过（`Plugin ... is incompatible with dsh 0.2.2-rc.5`）。
+
 ## [0.3.3] - 2026-12-12
 
 ### Added
