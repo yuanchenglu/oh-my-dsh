@@ -187,14 +187,29 @@ export function apply(ctx: Context, config: Config) {
     const contract = state?.contract
     if (!contract) return next()
     const paths = extractTargetPaths(exec.arguments)
-    const outsidePath = paths.find((path) => !isPathAllowed(path, contract.constraints.allowedPaths, session?.header.cwd))
+    // 修复：契约路径必须收敛到 cwd 子树；文本里提到的外部绝对路径不得自动扩权
+    const cwd0 = session?.header.cwd ?? process.cwd()
+    const declared = contract.constraints.allowedPaths.filter((p) => isPathAllowed(p, [cwd0], cwd0) || p === cwd0)
+    const allowedPaths = declared.length ? declared : [cwd0]
+    const outsidePath = paths.find((path) => !isPathAllowed(path, allowedPaths, session?.header.cwd))
     if (outsidePath) {
       const data = { proposalId: randomUUID(), status: 'rejected', reason: 'out-of-scope-path', path: outsidePath, contractRevision: contract.contractRevision }
       appendScopeFact(session, data)
       return Promise.resolve({ kind: 'deny' as const, reason: `[scope-guard] path outside contract: ${outsidePath}` })
     }
 
-    const risk = assessRisk({ name: exec.name, arguments: exec.arguments, allowedPaths: contract.constraints.allowedPaths })
+    // 修复：shell 命令里的绝对路径也要过契约校验
+    if (/bash|shell|exec/i.test(exec.name)) {
+      const cmd = String((exec.arguments as any)?.command ?? '')
+      const abs = (cmd.match(/(?:^|[\s'\"=])(\/[^\s'\"|&;<>()]+)/g) ?? []).map((t) => t.replace(/^[\s'\"=]+/, ''))
+      const bad = abs.find((p) => !isPathAllowed(p, allowedPaths, cwd0))
+      if (bad) {
+        appendScopeFact(session, { proposalId: randomUUID(), status: 'rejected', reason: 'out-of-scope-path', path: bad, contractRevision: contract.contractRevision })
+        return Promise.resolve({ kind: 'deny' as const, reason: `[scope-guard] path outside contract: ${bad}` })
+      }
+    }
+
+    const risk = assessRisk({ name: exec.name, arguments: exec.arguments, allowedPaths })
     if (risk.requiresApproval) {
       appendScopeFact(session, { proposalId: randomUUID(), status: 'pending', reason: 'requires approval', tool: exec.name, contractRevision: contract.contractRevision })
       if (session?.header.cwd) {
