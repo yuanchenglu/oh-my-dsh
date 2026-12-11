@@ -148,6 +148,18 @@ oh-my-dsh 是**插件合集**，不是闭死的一整盒。每个插件都是独
 
 ---
 
+## v0.3.3 Release Notes
+
+- **权限可用性**：修复 headless 下写文件/执行命令被一律拒绝（`APPROVAL_REJECTED`）的问题；新增
+  `allowWithoutApprovalChannel` 让 M4 在无审批应答者时降级为「放行 + 审计」，边界仍由 scope-guard 负责。
+- **边界收紧**：空契约回退 cwd；文本中提到的外部绝对路径不得自动扩权；shell 命令内的绝对路径同样
+  走白名单校验。实测越界 5/5 全部拒绝。
+- **注入改制**：注入块加来源签名（不再被判为 prompt injection），并把理念段落改为可执行清单
+  （先写假设 / 改前先读 / 每改一处即验证 / 报错先读码 / 收尾三行自检）。
+- **路由挂载点**：`intent-router`、`model-router` 改到 `agent/inbox/inserted`，适配 dsh ≥0.2。
+- **诚实结论**：本版**不提升**任务完成度（短程 4/4 对 4/4、长程 4/4 对 4/4），长程耗时约为基线
+  1.85–2.75 倍；定位是「可控 + 可审计」，不是「更聪明」。
+
 ## v0.3 Release Notes
 
 - 版本修复到 0.3.1：checkpoint 审计改为全局前置包装器，scope-guard 的高风险 ask 统一记录 M4 事实；VM A0 门禁改为确定性 dsh ToolRuntime 验收。
@@ -172,7 +184,8 @@ oh-my-dsh 是**插件合集**，不是闭死的一整盒。每个插件都是独
 
 ### 兼容声明
 
-已按 dsh commit 47f943859（0.1.0-rc.5）源码接缝验证；peerDependencies 为 0.1.0-rc.*。rc 版本间可能存在破坏性 API 变化，升级前请重新运行真实 dsh smoke。
+已按 dsh commit 47f943859（0.1.0-rc.5）源码接缝验证；v0.3.3 起在 dsh **0.2.2-rc.5** 上完成真机验证（区内 10/10、越界 5/5、注入来源 3/3）。
+rc 版本间存在破坏性 API 变化（例如 ≥0.2 在 pre-step 固定 `modelSelection`），升级前请重新运行真实 dsh smoke。
 
 ## v0.2 历史 Release Notes
 
@@ -185,8 +198,21 @@ oh-my-dsh 是**插件合集**，不是闭死的一整盒。每个插件都是独
 ```sh
 pnpm install
 pnpm run typecheck
-pnpm vitest run
+pnpm test          # vitest run
+pnpm build         # tsc → lib/
 ```
+
+## 发布
+
+推 tag 触发 `.github/workflows/release.yml`（需仓库 Secret `NPM_TOKEN`）：
+
+```sh
+# 1) 改 package.json 版本 + CHANGELOG
+# 2) 提交并打 tag（tag 必须与 package.json 版本一致，工作流会校验）
+git tag -a v0.3.4 -m "v0.3.4 ..." && git push origin main v0.3.4
+```
+
+工作流会依次跑 typecheck → test → build，再 `npm publish --access public`。
 
 ## License
 

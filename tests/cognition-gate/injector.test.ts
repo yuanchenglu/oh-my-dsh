@@ -64,7 +64,8 @@ describe('injectCognition', () => {
     ]
     const result = injectCognition(messages, 0, allOn)
     expect(result).toHaveLength(2)
-    expect((result[1] as { content: string }).content).toContain('帮我写代码\n\n[L1 荣辱观]')
+    expect((result[1] as { content: string }).content).toContain('帮我写代码\n\n[oh-my-dsh:policy')
+    expect((result[1] as { content: string }).content).toContain('[L1 荣辱观]')
     expect((result[0] as { content: string }).content).toBe('你好')
   })
 
@@ -75,7 +76,8 @@ describe('injectCognition', () => {
       { role: 'user', content: '第二条' },
     ]
     const result = injectCognition(messages, 1, allOn)
-    expect((result[2] as { content: string }).content).toContain('第二条\n\n[L1]')
+    expect((result[2] as { content: string }).content).toContain('第二条\n\n[oh-my-dsh:policy')
+    expect((result[2] as { content: string }).content).toContain('[L1]')
     expect((result[0] as { content: string }).content).toBe('第一条')
   })
 

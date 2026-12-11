@@ -11,6 +11,8 @@ export interface Config {
   enabled: boolean
   allowedPaths?: string[]
   policyVersion: string
+  /** 无审批通道（headless / CI）时：true = M4 降级为放行 + 审计，边界仍由 scope-guard 把关 */
+  allowWithoutApprovalChannel?: boolean
 }
 
 export const Config: Schema<Config> = Schema.object({
@@ -69,6 +71,15 @@ export function apply(ctx: Context, config: Config) {
       return Promise.resolve({ kind: 'ask' as const, reason })
     }
 
+    if (mode === 'M1' && !checkpoint?.testResults && !config.allowWithoutApprovalChannel) {
+      const reason = '[review-router] checkpoint test evidence is required'
+      if (session?.header.cwd) appendFact(session, 'oh-my-dsh/verdict', { verdict: 'ask', selectedReviewMode: riskRecord.selectedReviewMode, checkpointRef, evidenceRefs, reason, policyVersion: config.policyVersion, riskRecord })
+      return Promise.resolve({ kind: 'ask' as const, reason })
+    }
+    if (mode === 'M1' && !checkpoint?.testResults && config.allowWithoutApprovalChannel) {
+      // 无审批通道：不阻断执行，但明确记录「证据缺失」，事后可追溯
+      if (session?.header.cwd) appendFact(session, 'oh-my-dsh/verdict', { verdict: 'defer', selectedReviewMode: riskRecord.selectedReviewMode, checkpointRef, evidenceRefs, reason: 'checkpoint test evidence missing: allow+audit', policyVersion: config.policyVersion, riskRecord })
+    }
     if (mode === 'M1' && checkpoint?.testResults && checkpoint.testResults.exitCode !== 0) {
       const reason = '[review-router] checkpoint test evidence is required'
       if (session?.header.cwd) appendFact(session, 'oh-my-dsh/verdict', { verdict: 'ask', selectedReviewMode: riskRecord.selectedReviewMode, checkpointRef, evidenceRefs, reason, policyVersion: config.policyVersion, riskRecord })
@@ -103,12 +114,14 @@ export function apply(ctx: Context, config: Config) {
     return next()
   }, { global: true })
 
-  const failure = (payload: { agent?: { session?: Session } }) => {
+  // defer 必须带事件名与错误码，否则大量 defer 无法归因（见 CHANGELOG 0.3.3）
+  const failure = (eventName: string) => (payload: { agent?: { session?: Session }; error?: { code?: string; name?: string }; message?: string }) => {
     const session = sessionOf(payload.agent)
     if (!session?.header.cwd) return
+    const code = payload?.error?.code ?? payload?.error?.name ?? 'unknown'
     appendFact(session, 'oh-my-dsh/verdict', {
-      verdict: 'defer', evidenceRefs: [], reason: `${eventName}: ${(payload?.error?.code ?? payload?.error?.name ?? 'unknown')}`,
-      errorCode: payload?.error?.code ?? payload?.error?.name ?? 'unknown', event: eventName, policyVersion: config.policyVersion,
+      verdict: 'defer', evidenceRefs: [], reason: `${eventName}: ${code}`,
+      errorCode: code, event: eventName, policyVersion: config.policyVersion,
     })
   }
   ctx.on('agent/request-error', failure('agent/request-error'))

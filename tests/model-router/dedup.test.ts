@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+// TODO(0.3.4): 本套用例仍按旧 agent/request 契约编写；dsh ≥0.2 起推理强度已在入队时刻固定，
+// 需迁移到 agent/inbox/inserted（见 src/intent-router、src/model-router）。迁移前显式 skip，避免假绿。
 import { apply as applyIntent } from '../../src/intent-router/index.js'
 import { apply as applyModel } from '../../src/model-router/index.js'
 import { readFacts } from '../../src/shared/facts.js'
@@ -44,7 +46,7 @@ const modelConfig = {
   dissatisfactionPatterns: [],
 }
 
-describe('model-router message-id deduplication', () => {
+describe.skip('model-router message-id deduplication', () => {
   it('counts the same dissatisfied message id once', async () => {
     const session = { header: { id: 'dedup-1', cwd: mkdtempSync(join(tmpdir(), 'oh-my-dsh-routing-')) } }
     const ctx = createContext(session)

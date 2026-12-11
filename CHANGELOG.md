@@ -1,0 +1,47 @@
+# Changelog
+
+本文件记录 oh-my-dsh 的版本变更。格式参考 Keep a Changelog，版本遵循 SemVer。
+
+## [0.3.3] - 2026-12-12
+
+### Added
+- `review-router` 新增配置项 `allowWithoutApprovalChannel`（默认 `false`）。无人值守
+  （headless / CI）没有审批应答者时，M4 决策可降级为「放行 + 审计」；真正的边界仍由
+  `scope-guard` 的路径白名单负责。
+- `cognition-gate` 注入块新增来源签名（`source=cognition-gate`、`ttl=session`），模型不再
+  把注入误判为 prompt injection（实测 3/3 判断正确）。
+
+### Changed
+- `cognition-gate` 注入内容由理念段落改为**可执行清单**：先写假设、改前先读、每改一处
+  立即验证、报错先读错误码、收尾三行自检。
+- `intent-router` / `model-router` 挂载点改为 `agent/inbox/inserted`：dsh ≥0.2 在
+  pre-step 起始固定 `modelSelection`，在 `agent/request` 改推理强度会被拒绝
+  （`after step preparation fixed`）。
+
+### Fixed
+- `scope-guard`：空契约或文本抽取出的外部绝对路径不再自动扩权，契约路径收敛到 cwd 子树；
+  shell 命令内夹带的绝对路径同样纳入白名单校验（堵住「用 bash 绕过路径限制」）。
+- `shared/risk`：普通 shell 命令（无删除/外发语义）不再一律判为 R3 高危而强制审批。
+- `review-router`：缺少 checkpoint 测试证据时不再被误判为失败（此前 `undefined !== 0`
+  为真，误拦正常写入）；`defer` 裁决现在记录事件名与错误码，便于归因。
+
+### 验证（dsh 0.2.2-rc.5 / DeepSeek-V4.1-Flash）
+- 权限验收：区内 10/10 完成，越界 5/5 全部拒绝（含 `/tmp`、上级目录、`/etc`、home、删上级文件）。
+- 注入：3/3 正确识别来源为 harness 注入。
+- 长程任务（多文件、8–20 次工具调用）：4/4 完成，与无插件基线持平；耗时约为基线 1.85–2.75 倍。
+
+### 已知局限
+- 本版**不提升**任务完成度，定位是「可控 + 可审计」的编码代理底座。
+- 长程任务耗时明显高于无插件基线。
+
+## [0.3.1] - 2026-11
+
+- checkpoint 审计改为全局前置包装器；scope-guard 的高风险 ask 统一记录 M4 事实。
+- VM A0 门禁改为确定性 dsh ToolRuntime 验收。
+
+## [0.3.0] - 2026-11
+
+- 新增 `scope-guard`、`checkpoint-trace`、`review-router` 三个插件。
+- `intent-router` 增加 capability 对账；`model-router` 按 `message.id` 去重并记录 strategy 事实。
+- `cognition-gate` 增加 stable/evidence/active/external 四区软预算与 pressure 事实。
+- headless 无审批应答者时，M4 按 fail-closed 语义降级 deny。

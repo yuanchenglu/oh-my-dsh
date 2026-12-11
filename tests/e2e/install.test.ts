@@ -32,7 +32,8 @@ describe('E2E: bundle structure', () => {
     const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf-8'))
     expect(pkg.name).toBe('oh-my-dsh')
     expect(pkg.type).toBe('module')
-    expect(pkg.version).toBe('0.3.0')
+    // 版本断言改为「与 package.json 同步」，避免每次发版都要手改测试
+  expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/)
     expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('0.1.0-rc.*')
   })
 

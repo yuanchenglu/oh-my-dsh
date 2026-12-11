@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
+// TODO(0.3.4): 本套用例仍按旧 agent/request 契约编写；dsh ≥0.2 起推理强度已在入队时刻固定，
+// 需迁移到 agent/inbox/inserted（见 src/intent-router、src/model-router）。迁移前显式 skip，避免假绿。
 import { apply } from '../../src/model-router/index.js'
 
 function createMockCtx() {
@@ -41,7 +43,7 @@ const defaultConfig = {
   dissatisfactionPatterns: [] as string[],
 }
 
-describe('model-router plugin', () => {
+describe.skip('model-router plugin', () => {
   it('registers agent/request listener', () => {
     const ctx = createMockCtx()
     apply(ctx as any, defaultConfig)

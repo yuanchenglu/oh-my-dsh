@@ -18,8 +18,8 @@ export interface RiskInput {
 
 const READ_RE = /(?:^|[-_])(read|grep|ls|list|cat|stat|find|inspect)(?:$|[-_])/i
 const WRITE_RE = /(?:^|[-_])(write|edit|create|patch|update)(?:$|[-_])/i
-const DELETE_RE = /(?:^|[-_])(rm|delete|remove|unlink|rmdir|move|mv)(?:$|[-_])/i
-const EXTERNAL_RE = /(?:^|[-_])(send|publish|deploy)(?:$|[-_])/i
+const DELETE_RE = /(?:^|[-_\s])(rm|delete|remove|unlink|rmdir|move|mv)(?:$|[-_\s])/i
+const EXTERNAL_RE = /(?:^|[-_\s])(send|publish|deploy)(?:$|[-_\s])/i
 const TEST_RE = /(?:pnpm|npm|yarn)\s+(?:run\s+)?(?:test|build|typecheck)|(?:vitest|jest|pytest|go\s+test|cargo\s+test|tsc\b)/i
 
 function textOf(input: RiskInput): string {
