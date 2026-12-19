@@ -2,6 +2,25 @@
 
 本文件记录 oh-my-dsh 的版本变更。格式参考 Keep a Changelog，版本遵循 SemVer。
 
+## [0.3.6] - 2026-12-19
+
+### Fixed（依据 12-19 A/B 实测的 P0/P1 止血）
+- scope-guard：路径只认工具声明字段（`file_path`/`filePath`/`path`/`cwd` 等），不再扫描
+  prompt/description/content/command 正文；shell 改用 token 级解析（相对路径 resolve 到 cwd，
+  跳过 /dev/null、fd 重定向、heredoc），并支持 glob。A/B 里 49 条 `out-of-scope-path` 误杀清零。
+- 风险表改为显式 `toolClass`：`subagent`/`team_task_*`/`send_message`/`job_output` 等归 R1/R0，
+  未知工具默认 R2（放行+审计）；新增 `toolRiskOverrides`；`curl -d`/`git push` 等外发命令归 R4。
+- scope-guard 新增 `allowWithoutApprovalChannel`（无通道时返回可读 deny 而不是 ask）、
+  `confineReads`（默认 false：只拦写与外发）、`readOnlyPaths`；删除从自然语言抽排他白名单的逻辑。
+- intent-router：去掉单字关键词（改/拆）、置信度改 margin、新增 `minIntentConfidence` 与
+  `floorEffort`（simple≥medium，其它编码意图≥high）、多文件/长文本/端到端需求不得判 simple。
+- model-router：token 估算只看最新用户消息；模型未变化时不写 strategy 事实；分类结果共享缓存。
+- checkpoint-trace：单次 git 调用同时拿 digest 与变更路径、只记写操作、`maxCheckpointsPerSession`
+  （默认 50）、识别 `ctest`/`cmake --build`/`make`/`bash tests/*.sh` 测试证据 + `testCommandPatterns`。
+- cognition-gate 压力计算排除 system 区与固定注入区；facts 文件超 2MB 轮转；退出写 `summary.json`。
+- 兼容性：`peerDependencies` 放宽到 `>=0.1.0-rc.0 <5.0.0`，实测可在 dsh 0.3.0-rc.4 上加载运行
+  （cordis 4.2.1 / schemastery 3.20.1）；0.2.2-rc.5 仍兼容。
+
 ## [0.3.5] - 2026-12-12
 
 ### Fixed

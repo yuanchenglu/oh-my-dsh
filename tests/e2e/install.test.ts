@@ -34,7 +34,7 @@ describe('E2E: bundle structure', () => {
     expect(pkg.type).toBe('module')
     // 版本断言改为「与 package.json 同步」，避免每次发版都要手改测试
   expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/)
-    expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('>=0.1.0-rc.0 <0.3.0')
+    expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('>=0.1.0-rc.0 <5.0.0')
   })
 
   it('patch entries point at lib/src/** and each maps to an existing src/** entry', () => {
