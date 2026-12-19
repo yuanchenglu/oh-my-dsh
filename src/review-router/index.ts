@@ -111,7 +111,8 @@ export function apply(ctx: Context, config: Config) {
     const session = sessionOf(payload.agent)
     if (session?.header.cwd) {
       const resultRecord = typeof result === 'object' && result !== null ? result as Record<string, unknown> : {}
-      const assessment = assessRisk({ name: payload.name, arguments: payload.arguments, allowedPaths: config.allowedPaths ?? [session.header.cwd], cwd: session.header.cwd })
+      const allowedPaths = config.allowedPaths && config.allowedPaths.length > 0 ? config.allowedPaths : [session.header.cwd]
+      const assessment = assessRisk({ name: payload.name, arguments: payload.arguments, allowedPaths, cwd: session.header.cwd, toolRiskOverrides: config.toolRiskOverrides })
       const riskRecord = createRiskRecord(payload.name, assessment, [])
       appendFact(session, 'oh-my-dsh/verdict', {
         verdict: resultRecord.error || resultRecord.isError || resultRecord.exitCode && resultRecord.exitCode !== 0 ? 'reject' : 'pass',

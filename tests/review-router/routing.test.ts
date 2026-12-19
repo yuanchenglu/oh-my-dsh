@@ -119,3 +119,16 @@ describe('review-router: 唯一风险裁决方（headless 语义）', () => {
     expect(result.kind).toBe('deny')
   })
 })
+
+describe('review-router: post-execute 风险评估默认用会话 cwd', () => {
+  it('allowedPaths 未配置时 write 记为 R1 而不是 R3', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'oh-my-dsh-review-'))
+    const session = { header: { id: 'review-post', cwd } }
+    const ctx = createContext()
+    apply(ctx as never, { enabled: true, policyVersion: 'v0.3-test' })
+    const next = vi.fn().mockResolvedValue({ ok: true })
+    await ctx.listener('tools/post-execute')({ name: 'write', arguments: { path: join(cwd, 'a.ts') }, agent: { session } }, { ok: true }, next)
+    const fact = readFacts(session as never, 'oh-my-dsh/verdict').at(-1)?.data as { riskRecord?: { riskLevel?: string } }
+    expect(fact.riskRecord?.riskLevel).toBe('R1')
+  })
+})
