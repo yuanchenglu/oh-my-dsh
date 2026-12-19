@@ -13,12 +13,31 @@ export const name = 'intent-router'
 export interface Config {
   enabled: boolean
   effortMap: Record<string, string>
+  /** 置信度（margin）低于此值不切换推理强度 */
+  minIntentConfidence?: number
 }
 
 export const Config: Schema<Config> = Schema.object({
   enabled: Schema.boolean().default(true),
   effortMap: Schema.dict(Schema.string()).default(DEFAULT_EFFORT_MAP),
+  minIntentConfidence: Schema.number().default(0.2),
 })
+
+const EFFORT_RANK: Record<string, number> = { low: 0, medium: 1, high: 2, max: 3 }
+const EFFORT_BY_RANK = ['low', 'medium', 'high', 'max']
+
+/**
+ * 推理强度下限：simple 最低 medium，其余编码类意图最低 high（research 不限）。
+ * 旧版 simple → auto:lowest 会把多文件编码任务的推理强度压到 low。
+ */
+export function floorEffort(intent: string, effort: string): string {
+  const decoded = effort === 'auto:lowest' ? 'low' : effort
+  const current = EFFORT_RANK[decoded]
+  if (current === undefined) return effort
+  const floorRank = intent === 'simple' ? 1 : intent === 'research' ? 0 : 2
+  if (current >= floorRank) return decoded
+  return EFFORT_BY_RANK[floorRank]
+}
 
 /** agent/request 调用配置（与 dsh LlmCallConfig 对齐的最小形状） */
 interface CallConfig {
@@ -70,8 +89,11 @@ export function apply(ctx: Context, config: Config) {
 
     const classification = classifyIntent(lastMsg, strategies)
     const { intent } = classification
-    const effort = config.effortMap[intent]
-    if (!effort) return
+    const minConfidence = config.minIntentConfidence ?? 0.2
+    if (classification.confidence < minConfidence) return
+    const mapped = config.effortMap[intent]
+    if (!mapped) return
+    const effort = floorEffort(intent, mapped)
 
     const lastUser = [...messages].reverse().find((message) => message.role === 'user')
     const messageId = lastUser?.id ?? payload.agent.session.header?.id ?? 'session'

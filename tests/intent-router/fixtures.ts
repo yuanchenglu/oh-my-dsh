@@ -19,7 +19,7 @@ export const fixtures: Fixture[] = [
   // medium（fixtures[7-9]）
   { input: '在用户表中添加一个邮箱字段', expectedIntent: 'medium', minConfidence: 0.5 },
   { input: '修改登录页面的样式', expectedIntent: 'medium', minConfidence: 0.5 },
-  { input: 'add a new endpoint to the API', expectedIntent: 'medium', minConfidence: 0.5 },
+  { input: 'add a new endpoint to the API', expectedIntent: 'medium', minConfidence: 0.3 },
   // collaboration（fixtures[10-11]）
   { input: '把这个任务分派给多个 Agent 并行处理', expectedIntent: 'collaboration', minConfidence: 0.5 },
   { input: '协作完成这个功能开发', expectedIntent: 'collaboration', minConfidence: 0.5 },

@@ -4,7 +4,7 @@ import type { Strategies } from '../shared/types.js'
 export const strategies: Strategies = {
   refactor: {
     description: '在已有代码基础上改变结构而不改变外部行为',
-    keywords: ['重构', '拆', '拆分', '迁移', 'restructure', 'refactor', '模块拆分', '重组', '重写'],
+    keywords: ['重构', '拆分', '迁移', 'restructure', 'refactor', '模块拆分', '重组', '重写'],
     common_creep: ['不新增功能', '不修改 API 契约', '不引入新依赖', '不改数据库 schema'],
   },
   new: {
@@ -34,7 +34,7 @@ export const strategies: Strategies = {
   },
   simple: {
     description: '单文件或极少文件的明确修改',
-    keywords: ['修复', '改', 'bug', 'fix', 'typo', '一行', '小改'],
+    keywords: ['修复', 'bug', 'fix', 'typo', '一行', '小改'],
     common_creep: [],
   },
   spec_driven: {
