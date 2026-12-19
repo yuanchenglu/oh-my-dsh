@@ -3,8 +3,6 @@ import Schema from '@deepseek-ai/schemastery'
 import { randomUUID } from 'node:crypto'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { appendFact } from '../shared/facts.js'
-import { assessRisk } from '../shared/risk.js'
-import { createRiskRecord } from '../review-router/verdict.js'
 import {
   detectScopeChange,
   extractScopeContract,
@@ -24,24 +22,18 @@ export interface Config {
   enabled: boolean
   defaultContract?: Partial<ScopeContract>
   autoExtract: boolean
-  /** headless/CI 无审批通道：true = R3/R4 直接 deny 并给可读原因，不再返回 ask（对齐 review-router） */
-  allowWithoutApprovalChannel?: boolean
   /** 合约严格模式：true = 读操作也受契约路径限制（默认 false，只拦写与外发） */
   confineReads?: boolean
   /** 严格模式下允许只读访问的外部路径（相对 cwd 解析），如 ["../spike"] */
   readOnlyPaths?: string[]
-  /** 工具名 → 风险等级覆盖（如 { my_tool: 'R1' }） */
-  toolRiskOverrides?: Record<string, string>
 }
 
 export const Config: Schema<Config> = Schema.object({
   enabled: Schema.boolean().default(true),
   defaultContract: Schema.object({}).default({}),
   autoExtract: Schema.boolean().default(true),
-  allowWithoutApprovalChannel: Schema.boolean().default(false),
   confineReads: Schema.boolean().default(false),
   readOnlyPaths: Schema.array(Schema.string()).default([]),
-  toolRiskOverrides: Schema.dict(Schema.string()).default({}),
 })
 
 type PreStepDecision =
@@ -127,7 +119,6 @@ export function apply(ctx: Context, config: Config) {
   const states = new WeakMap<object, ContractState>()
   // subagent / 子 session 的契约继承：父 session 的契约按 id 索引
   const contractsBySessionId = new Map<string, ScopeContract>()
-  const allowWithoutApprovalChannel = config.allowWithoutApprovalChannel === true
   const readOnlyPaths = config.readOnlyPaths ?? []
 
   ctx.on('agent/pre-step', async (payload: {
@@ -266,47 +257,7 @@ export function apply(ctx: Context, config: Config) {
       return Promise.resolve({ kind: 'deny' as const, reason: `[scope-guard] path outside contract: ${outsidePath}` })
     }
 
-    const risk = assessRisk({
-      name: exec.name,
-      arguments: exec.arguments,
-      allowedPaths,
-      cwd: cwd0,
-      toolRiskOverrides: config.toolRiskOverrides,
-    })
-    if (risk.requiresApproval) {
-      appendScopeFact(session, {
-        proposalId: randomUUID(), status: 'pending', reason: 'requires approval', tool: exec.name,
-        riskLevel: risk.level, contractRevision: contract.contractRevision,
-      })
-      if (allowWithoutApprovalChannel) {
-        // 无审批通道：返回可读的 deny（不再返回 ask，避免 APPROVAL_UNAVAILABLE 死锁与无意义重试）
-        if (session?.header.cwd) {
-          appendFact(session, 'oh-my-dsh/verdict', {
-            verdict: 'reject',
-            selectedReviewMode: 'M4',
-            evidenceRefs: [],
-            reason: `[scope-guard] ${risk.level} denied without approval channel: ${exec.name}`,
-            policyVersion: 'oh-my-dsh-v0.3',
-            riskRecord: createRiskRecord(exec.name, risk, []),
-          })
-        }
-        return Promise.resolve({
-          kind: 'deny' as const,
-          reason: `[scope-guard] ${risk.level} 操作需要人工审批（当前无审批通道，已按策略拒绝）：${exec.name}`,
-        })
-      }
-      if (session?.header.cwd) {
-        appendFact(session, 'oh-my-dsh/verdict', {
-          verdict: 'ask',
-          selectedReviewMode: 'M4',
-          evidenceRefs: [],
-          reason: `[scope-guard] requires approval for ${exec.name}`,
-          policyVersion: 'oh-my-dsh-v0.3',
-          riskRecord: createRiskRecord(exec.name, risk, []),
-        })
-      }
-      return Promise.resolve({ kind: 'ask' as const, reason: `[scope-guard] requires approval for ${exec.name}` })
-    }
+    // 风险裁决（R3/R4 审批、M1 测试证据）统一归 review-router；scope-guard 只做路径/契约
     // allowedTools 只做 allow-oriented 语义：不再「不在名单就拒绝其它工具」（旧实现是排他白名单）
     return next()
   })

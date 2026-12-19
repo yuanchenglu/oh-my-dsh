@@ -43,7 +43,7 @@ describe('scope-guard governance', () => {
     expect(readFacts(session as never, 'oh-my-dsh/scope-change')[0]?.data).toMatchObject({ status: 'rejected' })
   })
 
-  it('asks for approval for an external side effect', async () => {
+  it('does not adjudicate risk — external side effects are review-router territory', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'oh-my-dsh-scope-'))
     const session = { header: { id: 'scope-2', cwd } }
     const ctx = createContext()
@@ -52,9 +52,8 @@ describe('scope-guard governance', () => {
       name: 'publish', arguments: { target: join(cwd, 'release') }, agent: { session },
     }, vi.fn().mockResolvedValue({ kind: 'allow' }))
 
-    expect(result).toEqual(expect.objectContaining({ kind: 'ask' }))
-    expect(result.reason).toContain('requires approval')
-    expect(readFacts(session as never, 'oh-my-dsh/verdict').at(-1)?.data).toMatchObject({ verdict: 'ask', selectedReviewMode: 'M4' })
+    expect(result).toEqual({ kind: 'allow' })
+    expect(readFacts(session as never, 'oh-my-dsh/verdict')).toHaveLength(0)
   })
 
   it('requires confirmation before bumping contract revision', async () => {

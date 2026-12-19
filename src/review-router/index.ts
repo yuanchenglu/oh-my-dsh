@@ -11,8 +11,10 @@ export interface Config {
   enabled: boolean
   allowedPaths?: string[]
   policyVersion: string
-  /** 无审批通道（headless / CI）时：true = M4 降级为放行 + 审计，边界仍由 scope-guard 把关 */
+  /** 无审批通道（headless / CI）时：M4(R3/R4) 返回可读 deny；M1 无测试证据降级为放行+审计（defer） */
   allowWithoutApprovalChannel?: boolean
+  /** 工具名 → 风险等级覆盖（已从 scope-guard 归并过来，统一在这里裁决） */
+  toolRiskOverrides?: Record<string, string>
 }
 
 export const Config: Schema<Config> = Schema.object({
@@ -21,6 +23,7 @@ export const Config: Schema<Config> = Schema.object({
   policyVersion: Schema.string().default('oh-my-dsh-v0.3'),
   // 无审批通道时（headless / 非交互）：true = 放行并留审计，由 scope-guard 负责越界拦截
   allowWithoutApprovalChannel: Schema.boolean().default(false),
+  toolRiskOverrides: Schema.dict(Schema.string()).default({}),
 })
 
 function sessionOf(agent: { session?: Session } | undefined): Session | undefined {
@@ -53,7 +56,10 @@ export function apply(ctx: Context, config: Config) {
   }, next: () => Promise<{ kind: 'allow' } | { kind: 'deny'; reason: string } | { kind: 'ask'; reason?: string }>) => {
     const session = sessionOf(exec.agent)
     const allowedPaths = config.allowedPaths && config.allowedPaths.length > 0 ? config.allowedPaths : (session?.header.cwd ? [session.header.cwd] : [])
-    const assessment = assessRisk({ name: exec.name, arguments: exec.arguments, allowedPaths, cwd: session?.header.cwd })
+    const assessment = assessRisk({
+      name: exec.name, arguments: exec.arguments, allowedPaths,
+      cwd: session?.header.cwd, toolRiskOverrides: config.toolRiskOverrides,
+    })
     const checkpoint = session ? latestCheckpoint(session) : undefined
     const checkpointRef = checkpoint?.checkpointId
     const evidenceRefs = checkpoint?.evidenceRefs ?? (checkpoint?.testResults ? ['test-result'] : [])
@@ -61,11 +67,16 @@ export function apply(ctx: Context, config: Config) {
     const mode = selectReviewMode(assessment)
 
     if (mode === 'M4') {
-      const reason = `[review-router] requires approval for ${exec.name}`
+      // 风险裁决统一在这里：R3/R4 必须人工审批
+      const reason = `[review-router] ${assessment.level} requires approval for ${exec.name}`
       if (config.allowWithoutApprovalChannel) {
-        const degraded = verdictFor({ kind: 'allow' } as never, riskRecord, checkpointRef, evidenceRefs, 'no-approval-channel: allow+audit (scope-guard still enforces paths)', config.policyVersion)
-        if (session?.header.cwd) appendFact(session, 'oh-my-dsh/verdict', degraded)
-        return next()
+        const denied = verdictFor({ kind: 'deny' } as never, riskRecord, checkpointRef, evidenceRefs,
+          `no-approval-channel: ${assessment.level} denied`, config.policyVersion)
+        if (session?.header.cwd) appendFact(session, 'oh-my-dsh/verdict', denied)
+        return Promise.resolve({
+          kind: 'deny' as const,
+          reason: `[review-router] ${assessment.level} 操作需要人工审批（当前无审批通道，已按策略拒绝）：${exec.name}`,
+        })
       }
       if (session?.header.cwd) appendFact(session, 'oh-my-dsh/verdict', { verdict: 'ask', selectedReviewMode: riskRecord.selectedReviewMode, checkpointRef, evidenceRefs, reason, policyVersion: config.policyVersion, riskRecord })
       return Promise.resolve({ kind: 'ask' as const, reason })
