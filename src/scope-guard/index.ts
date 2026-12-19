@@ -12,6 +12,7 @@ import {
   extractTargetPaths,
   isPathAllowed,
   isReadOnlyShellCommand,
+  isScratchPath,
   isSystemReadablePath,
   type ScopeContract,
   type ScopeChange,
@@ -255,6 +256,7 @@ export function apply(ctx: Context, config: Config) {
       : candidates.find((path) =>
           !isPathAllowed(path, allowedPaths, cwd0)
           && !isSystemReadablePath(path, cwd0)
+          && !isScratchPath(path, cwd0)
           && !readAllowed(path))
     if (outsidePath) {
       appendScopeFact(session, {

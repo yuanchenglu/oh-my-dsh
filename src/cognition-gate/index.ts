@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { injectCognition, type InjectionConfig } from './injector.js'
+import { buildInjection, injectCognition, type InjectionConfig } from './injector.js'
 import { appendFact } from '../shared/facts.js'
 import { buildPressureEvent, createZoneSection, PRESSURE_THRESHOLD, type Zone } from '../shared/context-zones.js'
 import { estimateTokens } from '../shared/messages.js'
@@ -37,7 +37,8 @@ export function apply(ctx: Context, config: Config) {
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted) return decision
     const injectedMessages = injectCognition(decision.messages, turn, config)
-    const stableTokens = estimateTokens(injectedMessages.slice(-1) as Array<{ content?: unknown }>)
+    // stable 区只算注入文本本身（slice(-1) 可能拿到 dsh 的 system context，几十 k 恒定值）
+    const stableTokens = estimateTokens([{ content: buildInjection(turn, config) }])
     // 压力只看会随轮次增长的部分：排除 system prompt 固定区（几十 k 恒定 token 会把阈值变成噪声）
     const activeMessages = (decision.messages as Array<{ role?: string; content?: unknown }>)
       .filter((message) => message.role !== 'system')

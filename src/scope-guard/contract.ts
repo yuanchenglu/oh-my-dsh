@@ -8,6 +8,7 @@ export {
   isPathAllowed,
   isSystemReadablePath,
   isReadOnlyShellCommand,
+  isScratchPath,
   isNoisePath,
   looksLikePath,
 } from '../shared/paths.js'

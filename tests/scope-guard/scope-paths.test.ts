@@ -102,7 +102,21 @@ describe('scope-guard: real out-of-scope operations must still be rejected', () 
 
   it('denies a shell command that writes outside cwd', async () => {
     const { call } = setup()
-    const { result } = await call('bash', { command: 'echo pwned > /tmp/out.txt' })
+    const { result } = await call('bash', { command: 'echo pwned > ../outside.txt' })
+    expect(result.kind).toBe('deny')
+  })
+
+  it('allows build logs written to /tmp and in-workspace rm -rf', async () => {
+    const { call } = setup()
+    const log = await call('bash', { command: 'cmake --build build -j6 2>&1 | tee /tmp/dlg_build.log | tail -30' })
+    expect(log.result.kind).toBe('allow')
+    const clean = await call('bash', { command: 'pwd && rm -rf build && cmake -S . -B build 2>&1 | tail -15' })
+    expect(clean.result.kind).toBe('allow')
+  })
+
+  it('denies rm -rf .. (parent directory)', async () => {
+    const { call } = setup()
+    const { result } = await call('bash', { command: 'rm -rf ..' })
     expect(result.kind).toBe('deny')
   })
 

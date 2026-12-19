@@ -1,4 +1,4 @@
-import { extractShellPaths, extractTargetPaths, isPathAllowed, isSystemReadablePath } from './paths.js'
+import { extractShellPaths, extractTargetPaths, isPathAllowed, isScratchPath, isSystemReadablePath } from './paths.js'
 
 export type RiskLevel = 'R0' | 'R1' | 'R2' | 'R3' | 'R4'
 
@@ -114,8 +114,11 @@ export function assessRisk(input: RiskInput): RiskAssessment {
   if (DELETE_RE.test(command)) {
     // bash 里删除工作区内的临时产物（rm -rf ./tmp）按工作区内变更处理；删到契约外仍是 R3
     const shellPaths = extractShellPaths(argCommand)
-    if (shellPaths.length > 0 && input.allowedPaths !== undefined
-      && shellPaths.every((path) => isPathAllowed(path, input.allowedPaths!, input.cwd) || isSystemReadablePath(path, input.cwd))) {
+    if (input.allowedPaths !== undefined
+      && shellPaths.every((path) =>
+        isPathAllowed(path, input.allowedPaths!, input.cwd)
+        || isSystemReadablePath(path, input.cwd)
+        || isScratchPath(path, input.cwd))) {
       return assessment('R1')
     }
     return assessment('R3')

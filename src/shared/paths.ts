@@ -35,6 +35,7 @@ function unique(values: string[]): string[] {
 
 /** 判断一个 token 是否长得像路径（绝对 / ./ / ../ / ~/ 或带斜杠的相对路径） */
 export function looksLikePath(token: string): boolean {
+  if (token === '..' || token === '/' || token === '~') return true
   if (!token || token.length < 2) return false
   if (URL_RE.test(token)) return false
   if (isNoisePath(token)) return false
@@ -130,7 +131,9 @@ export function stripHeredocs(command: string): string {
 export function extractShellPaths(command: string): string[] {
   const paths: string[] = []
   for (const token of tokenize(stripHeredocs(command), true)) {
-    if (!token || !token.includes('/')) continue
+    if (!token) continue
+    if (token === '..' || token === '~' || token === '/') { paths.push(token); continue }
+    if (!token.includes('/')) continue
     const candidate = optionValue(token)
     if (looksLikePath(candidate)) paths.push(candidate)
   }
@@ -167,6 +170,14 @@ export function isPathAllowed(path: string, allowedPaths: readonly string[], cwd
     }
     return false
   })
+}
+
+/** 临时目录（/tmp）：读写都放行，agent 常把构建日志写在这里 */
+const SCRATCH_PREFIXES = ['/tmp']
+
+export function isScratchPath(path: string, cwd = process.cwd()): boolean {
+  const target = resolve(cwd, path)
+  return SCRATCH_PREFIXES.some((prefix) => target === prefix || target.startsWith(`${prefix}/`))
 }
 
 /** 只读系统路径（/usr、/opt、/lib 等）判断 */
