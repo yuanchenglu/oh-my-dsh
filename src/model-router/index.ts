@@ -129,26 +129,28 @@ export function apply(ctx: Context, config: Config) {
       }
     }
 
-    const { intent } = lastUser
-      ? classifyIntent(lastUser, strategies)
-      : { intent: 'spec_driven' as const }
+    const classification = lastUser ? classifyIntent(lastUser, strategies) : { intent: 'spec_driven' as const, confidence: 0 }
+    const { intent } = classification
 
     const decision = evaluateUpgrade({
       intent,
-      estimatedTokens: estimateTokens(messages),
+      // 升级条件只看「最新用户消息」的 token 规模：对整段对话做累计估算会随工具调用必然超过阈值
+      estimatedTokens: lastUser ? estimateTokens([{ content: lastUser }]) : 0,
       consecutiveDissatisfied: streak,
       config,
     })
 
     const model = decision.upgrade ? config.proModel : config.defaultModel
-    if (decision.upgrade && payload.agent.session.header?.cwd) {
+    // 升不上去（例如 profile 把 proModel 也指成同一个模型）时：不换模型、不写 strategy 事实（避免审计误导）
+    if (model === current.model) return
+    if (payload.agent.session.header?.cwd) {
       const lastUserMessageId = lastUserMessage?.id ?? payload.agent.session.header.id
       const defaults = DEFAULT_STRATEGIES[intent]
       const strategy: StrategyDecision = {
         source: 'model-router',
         messageId: lastUserMessageId,
         intent,
-        confidence: lastUser ? classifyIntent(lastUser, strategies).confidence : 0,
+        confidence: classification.confidence,
         model,
         requestedReasoningEffort: current.reasoningEffort ?? '',
         effectiveReasoningEffort: current.reasoningEffort,
@@ -161,7 +163,6 @@ export function apply(ctx: Context, config: Config) {
     }
 
     // 只换 model，provider 与 reasoningEffort 原样保留（PRD AC-6）
-    if (model === current.model) return
     payload.agent.model.select({
       provider: current.provider,
       model,

@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Session } from '@deepseek-ai/dsh-session'
 
@@ -56,9 +56,22 @@ function ensureFactFile(path: string): void {
   }
 }
 
+/** 单个 facts 文件上限：超限就轮转成 .1（旧版无上限，21 分钟能写到 394KB / 646 行） */
+const MAX_FACT_FILE_BYTES = 2_000_000
+
+function rotateIfOversized(path: string): void {
+  try {
+    if (statSync(path).size < MAX_FACT_FILE_BYTES) return
+    renameSync(path, `${path}.1`)
+  } catch {
+    // 文件还不存在：无需轮转
+  }
+}
+
 export function appendFact<T>(session: Session, type: FactType, data: T): void {
   const path = resolveFactsPath(session)
   ensureFactFile(path)
+  rotateIfOversized(path)
   const fact: Fact<T> = {
     time: new Date().toISOString(),
     sessionId: sessionIdOf(session),

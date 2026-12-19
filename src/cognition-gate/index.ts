@@ -38,10 +38,13 @@ export function apply(ctx: Context, config: Config) {
     if (decision.kind === 'reject' || signal.aborted) return decision
     const injectedMessages = injectCognition(decision.messages, turn, config)
     const stableTokens = estimateTokens(injectedMessages.slice(-1) as Array<{ content?: unknown }>)
+    // 压力只看会随轮次增长的部分：排除 system prompt 固定区（几十 k 恒定 token 会把阈值变成噪声）
+    const activeMessages = (decision.messages as Array<{ role?: string; content?: unknown }>)
+      .filter((message) => message.role !== 'system')
     const zones: Record<Zone, ReturnType<typeof createZoneSection>> = {
       stable: createZoneSection('stable', 'cognition-gate', 'session', stableTokens),
       evidence: createZoneSection('evidence', 'dsh', 'turn', 0),
-      active: createZoneSection('active', 'dsh', 'turn', estimateTokens(decision.messages as Array<{ content?: unknown }>)),
+      active: createZoneSection('active', 'dsh', 'turn', estimateTokens(activeMessages)),
       external: createZoneSection('external', 'dsh', 'ttl', 0),
     }
     const pressure = buildPressureEvent(zones, config.pressureThreshold ?? PRESSURE_THRESHOLD)

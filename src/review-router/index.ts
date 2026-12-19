@@ -53,7 +53,7 @@ export function apply(ctx: Context, config: Config) {
   }, next: () => Promise<{ kind: 'allow' } | { kind: 'deny'; reason: string } | { kind: 'ask'; reason?: string }>) => {
     const session = sessionOf(exec.agent)
     const allowedPaths = config.allowedPaths && config.allowedPaths.length > 0 ? config.allowedPaths : (session?.header.cwd ? [session.header.cwd] : [])
-    const assessment = assessRisk({ name: exec.name, arguments: exec.arguments, allowedPaths })
+    const assessment = assessRisk({ name: exec.name, arguments: exec.arguments, allowedPaths, cwd: session?.header.cwd })
     const checkpoint = session ? latestCheckpoint(session) : undefined
     const checkpointRef = checkpoint?.checkpointId
     const evidenceRefs = checkpoint?.evidenceRefs ?? (checkpoint?.testResults ? ['test-result'] : [])
@@ -100,7 +100,7 @@ export function apply(ctx: Context, config: Config) {
     const session = sessionOf(payload.agent)
     if (session?.header.cwd) {
       const resultRecord = typeof result === 'object' && result !== null ? result as Record<string, unknown> : {}
-      const assessment = assessRisk({ name: payload.name, arguments: payload.arguments, allowedPaths: config.allowedPaths ?? [session.header.cwd] })
+      const assessment = assessRisk({ name: payload.name, arguments: payload.arguments, allowedPaths: config.allowedPaths ?? [session.header.cwd], cwd: session.header.cwd })
       const riskRecord = createRiskRecord(payload.name, assessment, [])
       appendFact(session, 'oh-my-dsh/verdict', {
         verdict: resultRecord.error || resultRecord.isError || resultRecord.exitCode && resultRecord.exitCode !== 0 ? 'reject' : 'pass',

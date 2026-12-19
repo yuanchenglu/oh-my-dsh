@@ -85,3 +85,45 @@ describe('checkpoint-trace integration', () => {
     )
   })
 })
+
+describe('checkpoint-trace cost + C++ evidence (v0.3.6)', () => {
+  it('recognizes C++ test commands (ctest / cmake --build / acceptance script)', async () => {
+    const session = { header: { id: 'trace-cpp', cwd: mkdtempSync(join(tmpdir(), 'oh-my-dsh-trace-')) } }
+    const ctx = createContext()
+    apply(ctx as never, { enabled: true, allowedPaths: [session.header.cwd] })
+    for (const command of ['ctest --test-dir build --output-on-failure', 'cmake --build build -j6', 'bash tests/acceptance.sh']) {
+      await ctx.listeners['tools/post-execute']![0]!(
+        { name: 'bash', arguments: { command }, agent: { session } },
+        { exitCode: 0 },
+        vi.fn().mockResolvedValue({ kind: 'accept' }),
+      )
+    }
+    const results = readFacts(session as never, 'oh-my-dsh/test-result').map((fact) => (fact.data as { command: string }).command)
+    expect(results).toEqual(['ctest --test-dir build --output-on-failure', 'cmake --build build -j6', 'bash tests/acceptance.sh'])
+  })
+
+  it('does not record checkpoints for read-only shell commands', async () => {
+    const session = { header: { id: 'trace-readonly', cwd: mkdtempSync(join(tmpdir(), 'oh-my-dsh-trace-')) } }
+    const ctx = createContext()
+    apply(ctx as never, { enabled: true, allowedPaths: [session.header.cwd] })
+    await ctx.listeners['tools/pre-execute']![0]!(
+      { name: 'bash', arguments: { command: 'ls -la core/include | head' }, agent: { session }, turn: 1, step: 0 },
+      vi.fn().mockResolvedValue({ kind: 'allow' }),
+    )
+    expect(readFacts(session as never, 'oh-my-dsh/checkpoint')).toHaveLength(0)
+  })
+
+  it('caps checkpoints per session', async () => {
+    const session = { header: { id: 'trace-cap', cwd: mkdtempSync(join(tmpdir(), 'oh-my-dsh-trace-')) } }
+    const ctx = createContext()
+    apply(ctx as never, { enabled: true, allowedPaths: [session.header.cwd], maxCheckpointsPerSession: 2 })
+    for (let index = 0; index < 3; index++) {
+      await ctx.listeners['tools/pre-execute']![0]!(
+        { name: 'write', arguments: { path: join(session.header.cwd, `f${index}.ts`) }, agent: { session }, turn: 1, step: index },
+        vi.fn().mockResolvedValue({ kind: 'allow' }),
+      )
+    }
+    const checkpoints = readFacts(session as never, 'oh-my-dsh/checkpoint').filter((fact) => (fact.data as { checkpointId?: string }).checkpointId)
+    expect(checkpoints).toHaveLength(2)
+  })
+})
