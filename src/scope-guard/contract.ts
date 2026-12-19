@@ -1,5 +1,16 @@
-import { resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { extractPathsFromText } from '../shared/paths.js'
+
+export {
+  extractPathsFromText,
+  extractShellPaths,
+  extractTargetPaths,
+  isPathAllowed,
+  isSystemReadablePath,
+  isReadOnlyShellCommand,
+  isNoisePath,
+  looksLikePath,
+} from '../shared/paths.js'
 
 export type ScopeStatus = 'active' | 'pending' | 'confirmed' | 'rejected' | 'expired'
 export type ScopeChangeKind = 'addition' | 'replacement' | 'none'
@@ -30,41 +41,17 @@ export interface ScopeChange {
   paths: string[]
 }
 
-const PATH_KEYS = new Set(['path', 'file', 'filePath', 'target', 'dest', 'destination', 'cwd'])
-const KNOWN_TOOLS = ['bash', 'read', 'write', 'edit', 'delete_file', 'rm', 'publish', 'deploy', 'send']
-
-function unique(values: string[]): string[] {
-  return [...new Set(values)]
-}
-
-export function extractTargetPaths(value: unknown): string[] {
-  const paths: string[] = []
-  const visit = (current: unknown, key?: string): void => {
-    if (typeof current === 'string') {
-      if (PATH_KEYS.has(key ?? '')) paths.push(current)
-      else paths.push(...(current.match(/(?:\/|\.\/|(?:src|tests|docs)\/)[A-Za-z0-9._*?\/-]*/g) ?? []))
-      return
-    }
-    if (Array.isArray(current)) {
-      current.forEach((item) => visit(item, key))
-      return
-    }
-    if (typeof current === 'object' && current !== null) {
-      Object.entries(current).forEach(([entryKey, item]) => visit(item, entryKey))
-    }
-  }
-  visit(value)
-  return unique(paths)
-}
-
-export function extractKnownTools(text: string): string[] {
-  return KNOWN_TOOLS.filter((tool) => new RegExp(`(?:^|[^A-Za-z0-9_-])${tool}(?:$|[^A-Za-z0-9_-])`, 'i').test(text))
-}
-
+/**
+ * 从用户 brief 自动生成初始契约。
+ *
+ * 注意（v0.3.6）：allowedTools 不再从自然语言自动抽取。
+ * 旧实现把文本里出现的 "write"/"send"/"rm" 等英文词当成工具白名单，
+ * 一旦命中就会把其他工具全部判成 tool outside contract —— 定时炸弹。
+ * 工具白名单只能由 defaultContract.constraints.allowedTools 手动配置。
+ */
 export function extractScopeContract(text: string): ScopeContract | undefined {
-  const paths = extractTargetPaths(text)
-  const allowedTools = extractKnownTools(text)
-  if (paths.length === 0 && allowedTools.length === 0) return undefined
+  const paths = extractPathsFromText(text)
+  if (paths.length === 0) return undefined
   return {
     scopeId: randomUUID(),
     version: 1,
@@ -72,7 +59,7 @@ export function extractScopeContract(text: string): ScopeContract | undefined {
     inScope: paths,
     nonGoals: [],
     acceptanceCriteria: [],
-    constraints: { allowedPaths: paths, allowedTools, externalSideEffects: [] },
+    constraints: { allowedPaths: paths, allowedTools: [], externalSideEffects: [] },
     changeBudget: {},
     owner: 'user',
     status: 'active',
@@ -82,15 +69,7 @@ export function extractScopeContract(text: string): ScopeContract | undefined {
 
 export function detectScopeChange(text: string): ScopeChange {
   if (/我的意思是|也就是说|澄清|换句话说/.test(text)) return { kind: 'none', text, paths: [] }
-  if (/顺便|还有|另外|再加上/.test(text)) return { kind: 'addition', text, paths: extractTargetPaths(text) }
-  if (/改成|换成|不要做了|改为/.test(text)) return { kind: 'replacement', text, paths: extractTargetPaths(text) }
+  if (/顺便|还有|另外|再加上/.test(text)) return { kind: 'addition', text, paths: extractPathsFromText(text) }
+  if (/改成|换成|不要做了|改为/.test(text)) return { kind: 'replacement', text, paths: extractPathsFromText(text) }
   return { kind: 'none', text, paths: [] }
-}
-
-export function isPathAllowed(path: string, allowedPaths: readonly string[], cwd = process.cwd()): boolean {
-  const target = resolve(cwd, path)
-  return allowedPaths.some((allowed) => {
-    const root = resolve(cwd, allowed.replace(/\/\*\*?$/, '') || sep)
-    return target === root || target.startsWith(`${root}${sep}`)
-  })
 }

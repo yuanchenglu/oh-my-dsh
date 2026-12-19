@@ -8,8 +8,11 @@ import { createRiskRecord } from '../review-router/verdict.js'
 import {
   detectScopeChange,
   extractScopeContract,
+  extractShellPaths,
   extractTargetPaths,
   isPathAllowed,
+  isReadOnlyShellCommand,
+  isSystemReadablePath,
   type ScopeContract,
   type ScopeChange,
 } from './contract.js'
@@ -20,12 +23,24 @@ export interface Config {
   enabled: boolean
   defaultContract?: Partial<ScopeContract>
   autoExtract: boolean
+  /** headless/CI 无审批通道：true = R3/R4 直接 deny 并给可读原因，不再返回 ask（对齐 review-router） */
+  allowWithoutApprovalChannel?: boolean
+  /** 合约严格模式：true = 读操作也受契约路径限制（默认 false，只拦写与外发） */
+  confineReads?: boolean
+  /** 严格模式下允许只读访问的外部路径（相对 cwd 解析），如 ["../spike"] */
+  readOnlyPaths?: string[]
+  /** 工具名 → 风险等级覆盖（如 { my_tool: 'R1' }） */
+  toolRiskOverrides?: Record<string, string>
 }
 
 export const Config: Schema<Config> = Schema.object({
   enabled: Schema.boolean().default(true),
   defaultContract: Schema.object({}).default({}),
   autoExtract: Schema.boolean().default(true),
+  allowWithoutApprovalChannel: Schema.boolean().default(false),
+  confineReads: Schema.boolean().default(false),
+  readOnlyPaths: Schema.array(Schema.string()).default([]),
+  toolRiskOverrides: Schema.dict(Schema.string()).default({}),
 })
 
 type PreStepDecision =
@@ -46,6 +61,16 @@ interface ContractState {
   proposal?: Proposal
   lastUserFingerprint?: string
   userMessageCount: number
+}
+
+const READ_ONLY_TOOL_RE = /^(?:read|read_file|view|glob|grep|ls|list|list_agents|stat|find|job_output|job_list|job_status|wait_agent)$/i
+
+function isReadOnlyTool(name: string): boolean {
+  return READ_ONLY_TOOL_RE.test(name)
+}
+
+function isShellTool(name: string): boolean {
+  return /bash|shell|exec/i.test(name)
 }
 
 function sessionOf(agent: { session?: Session } | undefined): Session | undefined {
@@ -99,6 +124,10 @@ function reminder(proposal: Proposal): { role: 'user'; content: string } {
 export function apply(ctx: Context, config: Config) {
   if (!config.enabled) return
   const states = new WeakMap<object, ContractState>()
+  // subagent / 子 session 的契约继承：父 session 的契约按 id 索引
+  const contractsBySessionId = new Map<string, ScopeContract>()
+  const allowWithoutApprovalChannel = config.allowWithoutApprovalChannel === true
+  const readOnlyPaths = config.readOnlyPaths ?? []
 
   ctx.on('agent/pre-step', async (payload: {
     agent?: { session?: Session }
@@ -129,7 +158,13 @@ export function apply(ctx: Context, config: Config) {
 
       if (!state.initialized) {
         state.initialized = true
-        state.contract = config.defaultContract ? mergeContract(config.defaultContract) : (config.autoExtract ? extractScopeContract(lastUserText) : undefined)
+        const inherited = session?.header.parentSession
+          ? contractsBySessionId.get(session.header.parentSession)
+          : undefined
+        state.contract = config.defaultContract
+          ? mergeContract(config.defaultContract)
+          : inherited ?? (config.autoExtract ? extractScopeContract(lastUserText) : undefined)
+        if (session?.header.id && state.contract) contractsBySessionId.set(session.header.id, state.contract)
         return decision
       }
 
@@ -184,34 +219,80 @@ export function apply(ctx: Context, config: Config) {
       state = { initialized: true, contract: mergeContract(config.defaultContract), userMessageCount: 0 }
       states.set(session as unknown as object, state)
     }
+    if (!state && session?.header.parentSession) {
+      // subagent 子 session 第一次调用：继承父 session 的契约（否则子代理的写操作无契约可依）
+      const inherited = contractsBySessionId.get(session.header.parentSession)
+      if (inherited) {
+        state = { initialized: true, contract: inherited, userMessageCount: 0 }
+        states.set(session as unknown as object, state)
+      }
+    }
     const contract = state?.contract
     if (!contract) return next()
-    const paths = extractTargetPaths(exec.arguments)
-    // 修复：契约路径必须收敛到 cwd 子树；文本里提到的外部绝对路径不得自动扩权
+    if (session?.header.id && contract) contractsBySessionId.set(session.header.id, contract)
+
+    // 契约路径必须收敛到 cwd 子树；文本里提到的外部绝对路径不得自动扩权
     const cwd0 = session?.header.cwd ?? process.cwd()
     const declared = contract.constraints.allowedPaths.filter((p) => isPathAllowed(p, [cwd0], cwd0) || p === cwd0)
     const allowedPaths = declared.length ? declared : [cwd0]
-    const outsidePath = paths.find((path) => !isPathAllowed(path, allowedPaths, session?.header.cwd))
+
+    const shell = isShellTool(exec.name)
+    const command = shell ? String((exec.arguments as { command?: unknown } | undefined)?.command ?? '') : ''
+    // 工具参数只认路径字段；shell 命令按 token 抽取（不再扫 prompt / description / command 正文碎片）
+    const candidates = shell
+      ? [...extractTargetPaths(exec.arguments), ...extractShellPaths(command)]
+      : extractTargetPaths(exec.arguments)
+    const readOnly = shell ? isReadOnlyShellCommand(command) : isReadOnlyTool(exec.name)
+    // 默认只拦「写 + 外发」：读操作不设路径门槛（读系统头文件、查依赖目录不该被拦）
+    // confineReads=true 时读也受契约约束，readOnlyPaths / 系统目录开白名单
+    const enforcePaths = !readOnly || config.confineReads === true
+    const readAllowed = (path: string): boolean =>
+      config.confineReads === true && readOnly
+        && (isPathAllowed(path, readOnlyPaths, cwd0) || isSystemReadablePath(path, cwd0))
+
+    const outsidePath = !enforcePaths
+      ? undefined
+      : candidates.find((path) =>
+          !isPathAllowed(path, allowedPaths, cwd0)
+          && !isSystemReadablePath(path, cwd0)
+          && !readAllowed(path))
     if (outsidePath) {
-      const data = { proposalId: randomUUID(), status: 'rejected', reason: 'out-of-scope-path', path: outsidePath, contractRevision: contract.contractRevision }
-      appendScopeFact(session, data)
+      appendScopeFact(session, {
+        proposalId: randomUUID(), status: 'rejected', reason: 'out-of-scope-path', path: outsidePath,
+        contractRevision: contract.contractRevision,
+      })
       return Promise.resolve({ kind: 'deny' as const, reason: `[scope-guard] path outside contract: ${outsidePath}` })
     }
 
-    // 修复：shell 命令里的绝对路径也要过契约校验
-    if (/bash|shell|exec/i.test(exec.name)) {
-      const cmd = String((exec.arguments as any)?.command ?? '')
-      const abs = (cmd.match(/(?:^|[\s'\"=])(\/[^\s'\"|&;<>()]+)/g) ?? []).map((t) => t.replace(/^[\s'\"=]+/, ''))
-      const bad = abs.find((p) => !isPathAllowed(p, allowedPaths, cwd0))
-      if (bad) {
-        appendScopeFact(session, { proposalId: randomUUID(), status: 'rejected', reason: 'out-of-scope-path', path: bad, contractRevision: contract.contractRevision })
-        return Promise.resolve({ kind: 'deny' as const, reason: `[scope-guard] path outside contract: ${bad}` })
-      }
-    }
-
-    const risk = assessRisk({ name: exec.name, arguments: exec.arguments, allowedPaths })
+    const risk = assessRisk({
+      name: exec.name,
+      arguments: exec.arguments,
+      allowedPaths,
+      cwd: cwd0,
+      toolRiskOverrides: config.toolRiskOverrides,
+    })
     if (risk.requiresApproval) {
-      appendScopeFact(session, { proposalId: randomUUID(), status: 'pending', reason: 'requires approval', tool: exec.name, contractRevision: contract.contractRevision })
+      appendScopeFact(session, {
+        proposalId: randomUUID(), status: 'pending', reason: 'requires approval', tool: exec.name,
+        riskLevel: risk.level, contractRevision: contract.contractRevision,
+      })
+      if (allowWithoutApprovalChannel) {
+        // 无审批通道：返回可读的 deny（不再返回 ask，避免 APPROVAL_UNAVAILABLE 死锁与无意义重试）
+        if (session?.header.cwd) {
+          appendFact(session, 'oh-my-dsh/verdict', {
+            verdict: 'reject',
+            selectedReviewMode: 'M4',
+            evidenceRefs: [],
+            reason: `[scope-guard] ${risk.level} denied without approval channel: ${exec.name}`,
+            policyVersion: 'oh-my-dsh-v0.3',
+            riskRecord: createRiskRecord(exec.name, risk, []),
+          })
+        }
+        return Promise.resolve({
+          kind: 'deny' as const,
+          reason: `[scope-guard] ${risk.level} 操作需要人工审批（当前无审批通道，已按策略拒绝）：${exec.name}`,
+        })
+      }
       if (session?.header.cwd) {
         appendFact(session, 'oh-my-dsh/verdict', {
           verdict: 'ask',
@@ -224,10 +305,7 @@ export function apply(ctx: Context, config: Config) {
       }
       return Promise.resolve({ kind: 'ask' as const, reason: `[scope-guard] requires approval for ${exec.name}` })
     }
-    if (contract.constraints.allowedTools.length > 0 && !contract.constraints.allowedTools.includes(exec.name)) {
-      appendScopeFact(session, { proposalId: randomUUID(), status: 'rejected', reason: 'tool outside contract', tool: exec.name, contractRevision: contract.contractRevision })
-      return Promise.resolve({ kind: 'deny' as const, reason: `[scope-guard] tool outside contract: ${exec.name}` })
-    }
+    // allowedTools 只做 allow-oriented 语义：不再「不在名单就拒绝其它工具」（旧实现是排他白名单）
     return next()
   })
 }
