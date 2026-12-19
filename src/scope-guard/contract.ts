@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { extractPathsFromText } from '../shared/paths.js'
 
 export {
+  extractPatchPaths,
   extractPathsFromText,
   extractShellPaths,
   extractTargetPaths,

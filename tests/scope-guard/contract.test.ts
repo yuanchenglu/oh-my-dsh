@@ -24,6 +24,12 @@ describe('scope contract extraction', () => {
     })).toEqual(['./src/a.ts', 'core/include/dlg/feature.h'])
   })
 
+  it('extracts target paths from dsh 0.3 apply_patch tool input', () => {
+    expect(extractTargetPaths({
+      input: '*** Begin Patch\n*** Update File: core/src/feature.cpp\n@@\n+x\n*** Add File: cli/new.cpp\n+y\n*** End Patch',
+    })).toEqual(['core/src/feature.cpp', 'cli/new.cpp'])
+  })
+
   it('parses shell tokens without treating mid-path /include as an absolute path', () => {
     expect(extractShellPaths('ls core/include/dlg/feature.h 2>/dev/null')).toEqual(['core/include/dlg/feature.h'])
     expect(extractShellPaths('cmake -S . -B build -DCMAKE_PREFIX_PATH=../spike/install')).toEqual(['../spike/install'])

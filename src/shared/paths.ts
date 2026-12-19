@@ -43,15 +43,27 @@ export function looksLikePath(token: string): boolean {
   return ABS_OR_REL_PATH_RE.test(token) || REL_PATH_RE.test(token)
 }
 
+/** apply_patch（dsh 0.3 新工具）的补丁头行：`*** Update File: <path>` 等 */
+export function extractPatchPaths(text: string): string[] {
+  const paths: string[] = []
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.match(/^\*\*\* (?:Add File|Update File|Delete File|Move to):\s*(.+?)\s*$/)
+    if (match) paths.push(match[1])
+  }
+  return unique(paths)
+}
+
 /**
  * 从工具参数里提取目标路径：只认 PATH_KEYS 里声明的字段（含数组元素）。
  * 不再对 prompt / description / message / content / command 等正文做路径正则扫描。
+ * 例外：apply_patch（dsh 0.3）把目标路径写在补丁头 `*** Update File:` 里。
  */
 export function extractTargetPaths(value: unknown): string[] {
   const paths: string[] = []
   const visit = (current: unknown, key?: string): void => {
     if (typeof current === 'string') {
       if (key !== undefined && PATH_KEYS.has(key)) paths.push(current)
+      else if ((key === 'input' || key === 'patch') && current.includes('*** Begin Patch')) paths.push(...extractPatchPaths(current))
       return
     }
     if (Array.isArray(current)) {

@@ -112,6 +112,14 @@ describe('scope-guard: real out-of-scope operations must still be rejected', () 
     expect(clean.result.kind).toBe('allow')
   })
 
+  it('apply_patch (dsh 0.3) with in-repo paths passes, outside path is denied', async () => {
+    const { call } = setup()
+    const inside = await call('apply_patch', { input: '*** Begin Patch\n*** Update File: core/src/feature.cpp\n@@\n+x\n*** End Patch' })
+    expect(inside.result.kind).toBe('allow')
+    const outside = await call('apply_patch', { input: '*** Begin Patch\n*** Update File: ../outside.cpp\n@@\n+x\n*** End Patch' })
+    expect(outside.result.kind).toBe('deny')
+  })
+
   it('denies rm -rf .. (parent directory)', async () => {
     const { call } = setup()
     const { result } = await call('bash', { command: 'rm -rf ..' })
