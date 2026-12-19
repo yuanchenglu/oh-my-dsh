@@ -30,16 +30,16 @@ describe('E2E: bundle structure', () => {
 
   it('package.json has correct name and type', () => {
     const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf-8'))
-    expect(pkg.name).toBe('oh-my-dsh')
+    expect(pkg.name).toBe('@yuanchenglu/oh-my-dsh')
     expect(pkg.type).toBe('module')
     // 版本断言改为「与 package.json 同步」，避免每次发版都要手改测试
   expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/)
-    expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('0.1.0-rc.*')
+    expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('>=0.1.0-rc.0 <0.3.0')
   })
 
   it('patch entries point at lib/src/** and each maps to an existing src/** entry', () => {
     const patch = readFileSync(resolve(ROOT, 'cordis.patch.yml'), 'utf-8')
-    const names = [...patch.matchAll(/name:\s*oh-my-dsh\/(lib\/src\/(\S+)\/index\.js)/g)]
+    const names = [...patch.matchAll(/name:\s*"?(?:@yuanchenglu\/)?oh-my-dsh\/(lib\/src\/(\S+)\/index\.js)"?/g)]
     expect(names.length).toBe(7)
     expect(names.map(([, , pluginDir]) => pluginDir)).toEqual([
       'intent-router', 'model-router', 'cognition-gate', 'checkpoint-trace',
