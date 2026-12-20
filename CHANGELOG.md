@@ -10,8 +10,14 @@
   跳过 /dev/null、fd 重定向、heredoc），并支持 glob。A/B 里 49 条 `out-of-scope-path` 误杀清零。
 - 风险表改为显式 `toolClass`：`subagent`/`team_task_*`/`send_message`/`job_output` 等归 R1/R0，
   未知工具默认 R2（放行+审计）；新增 `toolRiskOverrides`；`curl -d`/`git push` 等外发命令归 R4。
-- scope-guard 新增 `allowWithoutApprovalChannel`（无通道时返回可读 deny 而不是 ask）、
-  `confineReads`（默认 false：只拦写与外发）、`readOnlyPaths`；删除从自然语言抽排他白名单的逻辑。
+- 双裁决归一：scope-guard 只做路径/契约（不再调用 `assessRisk`，删掉 `allowWithoutApprovalChannel`
+  与 `toolRiskOverrides`）；review-router 成为唯一风险裁决方，无审批通道时 R3/R4 直接返回可读
+  deny（不再降级放行），M1 缺测试证据降级 allow+defer 审计。新增 `confineReads`（默认 false：
+  只拦写与外发）、`readOnlyPaths`；删除从自然语言抽排他白名单的逻辑。
+- review-router post-execute 风险记录默认用会话 cwd（修 `allowedPaths ?? [cwd]` 得到空数组、
+  把工作区内 write 误记 R3/M4 的 bug）。
+- 适配 dsh 0.3 新工具 `apply_patch`：从 `*** Update File:` / `*** Add File:` 等补丁头抽目标路径
+  （否则每次 apply_patch 落 R3 被拒）。
 - intent-router：去掉单字关键词（改/拆）、置信度改 margin、新增 `minIntentConfidence` 与
   `floorEffort`（simple≥medium，其它编码意图≥high）、多文件/长文本/端到端需求不得判 simple。
 - model-router：token 估算只看最新用户消息；模型未变化时不写 strategy 事实；分类结果共享缓存。
@@ -20,6 +26,8 @@
 - cognition-gate 压力计算排除 system 区与固定注入区；facts 文件超 2MB 轮转；退出写 `summary.json`。
 - 兼容性：`peerDependencies` 放宽到 `>=0.1.0-rc.0 <5.0.0`，实测可在 dsh 0.3.0-rc.4 上加载运行
   （cordis 4.2.1 / schemastery 3.20.1）；0.2.2-rc.5 仍兼容。
+- dsh 0.3.0-rc.4 实测（deepseek-v4.1-flash，同 brief）：29 次工具调用 0 拦截，隐藏验收
+  2542 assertions + `tests/acceptance.sh` 全过。
 
 ## [0.3.5] - 2026-12-12
 
